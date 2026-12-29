@@ -157,12 +157,13 @@ fun MatchDetailScreen(vm: MainViewModel, id: Long, onLive: () -> Unit, onBack: (
             onClick = {
                 val f = formations.firstOrNull { it.id == formationId }
                 val ph = f?.let { decodePhases(it.phasesJson).firstOrNull() }
+                val length = vm.matchLength(match.id)
                 ph?.tokens?.filter { !it.opponent && it.playerId >= 0 }?.forEach { t ->
                     val i = rows.indexOfFirst { it.playerId == t.playerId }
                     if (i >= 0) {
-                        rows[i] = rows[i].copy(started = true, minutes = if (rows[i].minutes == 0) 90 else rows[i].minutes)
+                        rows[i] = rows[i].copy(started = true, minutes = if (rows[i].minutes == 0) length else rows[i].minutes)
                     } else {
-                        rows.add(MatchPlayer(playerId = t.playerId, started = true, minutes = 90))
+                        rows.add(MatchPlayer(playerId = t.playerId, started = true, minutes = length))
                     }
                 }
             }

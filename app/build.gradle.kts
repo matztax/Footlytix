@@ -18,7 +18,7 @@ android {
         targetSdk = 36
         // Play verlangt bei jedem Upload einen höheren versionCode: GitHub-Laufnummer
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "1.7"
+        versionName = "1.8"
     }
 
     signingConfigs {

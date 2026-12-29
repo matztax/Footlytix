@@ -62,9 +62,31 @@ jobs:
           name: Futlytix-debug-apk
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
 
+      # Robolectric lädt seine Android-Umgebung erst beim Testen; einmal geladen, kommt sie aus dem Zwischenspeicher
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-4.14.1-sdk34
+
+      # Maven Central lehnt Downloads zeitweise ab (Fehler 429). Nur dann wird wiederholt, echte Testfehler nicht.
       - name: Unit-Tests
         working-directory: ${{ env.PROJECT_DIR }}
-        run: gradle testDebugUnitTest --no-daemon
+        shell: bash
+        run: |
+          LOG="$RUNNER_TEMP/unit-tests.log"
+          for n in 1 2 3; do
+            set +e
+            gradle testDebugUnitTest --no-daemon 2>&1 | tee "$LOG"
+            code=${PIPESTATUS[0]}
+            set -e
+            if [ "$code" -eq 0 ]; then exit 0; fi
+            if ! grep -qE 'Could not (GET|HEAD|download)|HttpURLConnection' "$LOG"; then exit "$code"; fi
+            if [ "$n" -lt 3 ]; then
+              echo "::warning::Download fehlgeschlagen, neuer Versuch in $((n * 45)) Sekunden"
+              sleep $((n * 45))
+            fi
+          done
+          exit 1
 
       # Der Build schreibt das Schema neu. Weicht es vom Repo ab, wurde eine Tabelle geändert,
       # ohne das Schema (Artifact "Datenbankschema") zu übernehmen.
