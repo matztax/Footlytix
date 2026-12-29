@@ -26,8 +26,11 @@ class SquadRepository(private val db: AppDatabase) {
     // Vereine & Transfers
     suspend fun saveClub(c: Club) { dao.upsertClub(c) }
 
+    /** Löscht den Verein. Bisherige Spiele behalten den Namen des Gegners als Text. */
     suspend fun deleteClub(c: Club) = db.withTransaction {
         dao.deleteClub(c)
+        dao.keepOpponentName(c.id, c.name)
+        dao.clearMatchOwnRefs(c.id)
         dao.detachPlayers(c.id)
         dao.clearOpponentRefs(c.id)
         dao.clearOwnRefs(c.id)

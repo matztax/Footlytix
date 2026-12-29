@@ -86,9 +86,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Ersetzt alle Daten durch das Backup; vorher wird eine Sicherheitskopie angelegt.
      * Wirft [BackupCrypto.PasswordRequiredException] / [BackupCrypto.WrongPasswordException],
-     * wenn ein (anderes) Passwort nötig ist, und [BackupRepository.InvalidBackupException] bei ungültigen Dateien.
+     * wenn ein (anderes) Passwort nötig ist, [BackupRepository.InvalidBackupException] bei ungültigen Dateien
+     * und [BackupRepository.SafetyCopyException], wenn die Sicherheitskopie scheitert (Daten bleiben unverändert).
      */
-    suspend fun restoreBackup(text: String, password: String? = null): java.io.File? = backup.restore(text, password)
+    suspend fun restoreBackup(text: String, password: String? = null): java.io.File = backup.restore(text, password)
 
     // Kader
     fun savePlayer(p: Player) = io { squad.savePlayer(p) }

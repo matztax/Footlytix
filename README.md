@@ -55,7 +55,7 @@ app/src/main/java/de/tactics/app/
 │   ├── MatchLogic.kt        Spieltag-Auswertung (reine Funktion, getestet)
 │   └── *Repository.kt       Kader, Spiele, Training, Taktik, Video
 └── ui/                      Compose-Oberflächen
-app/src/test/                Unit-Tests (Backup-Verschlüsselung, Import, Spielauswertung, Backup-Format)
+app/src/test/                Unit-Tests (Backup, Import, Spielauswertung, Datenbank-Update)
 ```
 
 Änderungen, die mehrere Tabellen betreffen (z. B. Spieler löschen), laufen in den Repositories als Transaktion: entweder alles oder nichts.
@@ -66,7 +66,9 @@ Die App löscht bei einem Update **keine** Daten mehr. Fehlt eine Migration, bri
 
 1. In `data/Database.kt` die Version erhöhen, sowohl `version = …` als auch `AppDatabase.VERSION`.
 2. Eine `MIGRATION_X_Y` schreiben und in `ALL_MIGRATIONS` anhängen.
-3. Das neue Schema aus dem Artifact `Datenbankschema` nach `app/schemas/` ins Repo legen.
+3. Das neue Schema aus dem Artifact `Datenbankschema` nach `app/schemas/` ins Repo legen. Fehlt es dort oder weicht es ab, bricht der Build mit einem Hinweis ab.
+
+`DatabaseMigrationTest` prüft bei jedem Build das Update von der ältesten unterstützten Version 2 bis zur aktuellen.
 
 ## Datenschutz
 
@@ -79,7 +81,11 @@ Die Datenschutzerklärung liegt unter [`docs/datenschutz.html`](docs/datenschutz
 - Backup importieren fragt immer nach und legt vorher eine Sicherheitskopie an. Leere, fremde oder zu neue Dateien werden abgelehnt.
 - Löschen und Speichern über mehrere Tabellen läuft als Transaktion
 - Backup-Passwort: Backups im Ordner sowie geteilte und exportierte Backups werden verschlüsselt
-- Fehler beim Kopieren in den Backup-Ordner werden angezeigt
+- Ältere, unverschlüsselte Sicherungen im Backup-Ordner werden angezeigt und lassen sich nachträglich verschlüsseln
+- Lässt sich vor dem Import keine Sicherheitskopie anlegen, bleibt alles unverändert
+- Fehler beim Kopieren in den Backup-Ordner werden angezeigt; eine vorhandene Kopie wird erst nach dem Schreiben der neuen ersetzt
+- CSV-Import: „Vorname;Name“ übernimmt den ganzen Namen, Listen ohne Kopfzeile verlieren keinen Spieler mehr
+- Spiele behalten den Namen des Gegners, wenn der Verein gelöscht wird
 - App-Sperre blockiert Bildschirmfotos und die Vorschau in „Zuletzt verwendet“
 - Keine Übertragung in die Google-Cloud-Sicherung mehr (der Umzug von Gerät zu Gerät bleibt möglich)
 - Videos, deren Datei fehlt (z. B. nach einem Gerätewechsel), lassen sich neu verknüpfen

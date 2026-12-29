@@ -54,7 +54,19 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
             }
             prefs.backupFolder = uri.toString()
             folder = uri.toString()
+            // Die Meldung gehörte zum bisherigen Ordner
+            prefs.lastFolderError = null
+            folderError = null
         }
+    }
+
+    // Ältere Kopien im Ordner, die vor dem Festlegen des Passworts entstanden sind
+    var plainCopies by remember { mutableIntStateOf(0) }
+    var encrypting by remember { mutableStateOf(false) }
+    LaunchedEffect(hasPassword, folder, lastTime) {
+        plainCopies = if (hasPassword && folder != null) {
+            withContext(Dispatchers.IO) { AutoBackup.countPlainFolderCopies(ctx) }
+        } else 0
     }
 
     fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
@@ -171,14 +183,40 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Backup-Passwort", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    if (hasPassword) "Aktiv: Backups im Ordner sowie geteilte und exportierte Backups sind verschlüsselt (AES-256)."
+                    if (hasPassword) "Aktiv: Neue Backups im Ordner sowie geteilte und exportierte Backups werden verschlüsselt (AES-256). " +
+                        "Bereits geteilte oder exportierte Dateien ändern sich dadurch nicht."
                     else "Nicht gesetzt: Backups außerhalb der App sind lesbar für jeden, der die Datei erhält. " +
                         "Spielerdaten wie Verletzungen sind besonders schützenswert.",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (hasPassword || folder == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
                 )
-                OutlinedButton(onClick = { passwordDialog = true }) {
+                OutlinedButton(enabled = !encrypting, onClick = { passwordDialog = true }) {
                     Text(if (hasPassword) "Passwort ändern / entfernen" else "Passwort festlegen")
+                }
+                if (plainCopies > 0) {
+                    Text(
+                        "Noch unverschlüsselt im Backup-Ordner: $plainCopies ältere Sicherung(en). " +
+                            "Nach dem Verschlüsseln lassen sie sich nur noch mit dem Backup-Passwort öffnen.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Button(
+                        enabled = !encrypting,
+                        onClick = {
+                            scope.launch {
+                                encrypting = true
+                                val failed = runCatching {
+                                    withContext(Dispatchers.IO) { AutoBackup.encryptFolderCopies(ctx) }
+                                }
+                                plainCopies = withContext(Dispatchers.IO) { AutoBackup.countPlainFolderCopies(ctx) }
+                                encrypting = false
+                                toast(
+                                    if (failed.getOrNull() == 0) "Ältere Sicherungen sind jetzt verschlüsselt"
+                                    else "Nicht alle Sicherungen konnten verschlüsselt werden"
+                                )
+                            }
+                        }
+                    ) { Text(if (encrypting) "Verschlüssele …" else "Ältere Sicherungen verschlüsseln") }
                 }
             }
         }

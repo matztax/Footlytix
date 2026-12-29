@@ -72,6 +72,8 @@ interface TacticsDao {
     @Query("UPDATE players SET clubId = 0 WHERE clubId = :clubId") suspend fun detachPlayers(clubId: Long)
     @Query("UPDATE formations SET opponentClubId = 0 WHERE opponentClubId = :clubId") suspend fun clearOpponentRefs(clubId: Long)
     @Query("UPDATE formations SET ownClubId = 0 WHERE ownClubId = :clubId") suspend fun clearOwnRefs(clubId: Long)
+    @Query("UPDATE matches SET opponentName = :name, opponentClubId = 0 WHERE opponentClubId = :clubId") suspend fun keepOpponentName(clubId: Long, name: String)
+    @Query("UPDATE matches SET ownClubId = 0 WHERE ownClubId = :clubId") suspend fun clearMatchOwnRefs(clubId: Long)
 
     // Transfers
     @Query("SELECT * FROM transfers ORDER BY id DESC") fun observeTransfers(): Flow<List<Transfer>>
@@ -327,17 +329,18 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    AppDatabase::class.java,
-                    "tactics.db"
-                ).addMigrations(*ALL_MIGRATIONS)
-                    // Nur die Entwicklungsversion 1 darf (wie bisher) zurückgesetzt werden.
-                    // Für alle anderen Versionen gilt: Fehlt eine Migration, bricht die App ab,
-                    // statt still alle Daten zu löschen. Die Daten bleiben dann auf dem Gerät erhalten
-                    // und ein korrigiertes Update kann sie wieder öffnen.
-                    .fallbackToDestructiveMigrationFrom(1)
-                    .build().also { instance = it }
+                instance ?: openFile(context, "tactics.db").also { instance = it }
             }
+
+        /** Öffnet eine Datenbankdatei mit den Einstellungen der App (auch von den Tests genutzt). */
+        internal fun openFile(context: Context, name: String): AppDatabase =
+            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, name)
+                .addMigrations(*ALL_MIGRATIONS)
+                // Nur die Entwicklungsversion 1 darf (wie bisher) zurückgesetzt werden.
+                // Für alle anderen Versionen gilt: Fehlt eine Migration, bricht die App ab,
+                // statt still alle Daten zu löschen. Die Daten bleiben dann auf dem Gerät erhalten
+                // und ein korrigiertes Update kann sie wieder öffnen.
+                .fallbackToDestructiveMigrationFrom(1)
+                .build()
     }
 }

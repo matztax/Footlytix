@@ -77,18 +77,27 @@ object Importer {
 
     private fun List<String>.at(i: Int): String = if (i in indices) this[i] else ""
 
+    private val NON_WORD = Regex("[^\\p{L}\\p{N}]+")
+
     private fun toNumber(s: String): Int = s.filter(Char::isDigit).take(2).toIntOrNull() ?: 0
 
     /** Erkennt Spalten über die Kopfzeile (Name, Vorname/Nachname, Nummer, Position) oder rät die Reihenfolge. */
     fun parsePlayers(rows: List<List<String>>): List<ImportedPlayer> {
         if (rows.isEmpty()) return emptyList()
         val header = rows[0].map { it.lowercase().trim() }
-        fun find(vararg keys: String): Int = header.indexOfFirst { h -> keys.any { k -> h == k || h.contains(k) } }
+        fun find(vararg keys: String): Int = header.indexOfFirst { h -> keys.any { k -> h.contains(k) } }
+        // Kurze Kürzel nur als ganzes Wort: "nr" steckt sonst auch in Namen wie "Heinrich"
+        fun findWord(word: String): Int = header.indexOfFirst { h -> h.split(NON_WORD).any { it == word } }
         val iFirst = find("vorname")
-        val iLast = find("nachname", "familienname")
-        val iName = header.indexOfFirst { it == "name" || it == "spieler" || it == "spielername" }
-        val iNum = find("trikot", "nummer", "rückennummer", "rueckennummer", "nr", "#")
-        val iPos = find("position", "pos")
+        var iLast = find("nachname", "familienname")
+        var iName = header.indexOfFirst { it == "name" || it == "spieler" || it == "spielername" }
+        if (iFirst >= 0 && iLast < 0 && iName >= 0) {
+            // "Vorname;Name": hier ist "Name" der Nachname
+            iLast = iName
+            iName = -1
+        }
+        val iNum = find("trikot", "nummer", "rückennr", "rueckennr", "#").let { if (it >= 0) it else findWord("nr") }
+        val iPos = find("position").let { if (it >= 0) it else findWord("pos") }
         val hasHeader = iFirst >= 0 || iLast >= 0 || iName >= 0 || iNum >= 0 || iPos >= 0
 
         val out = mutableListOf<ImportedPlayer>()

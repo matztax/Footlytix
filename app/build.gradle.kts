@@ -108,4 +108,6 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
 
     testImplementation("junit:junit:4.13.2")
+    // Android-Umgebung für Tests mit Datenbank und Dateien, läuft ohne Gerät
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }

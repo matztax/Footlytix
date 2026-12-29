@@ -43,6 +43,24 @@ class ImporterTest {
     }
 
     @Test
+    fun firstNameIsKeptWhenLastNameColumnIsCalledName() {
+        val rows = Importer.parseCsv("Vorname;Name;Nr.\nMax;Müller;9\nTim;Müller;10\n")
+        assertEquals(
+            listOf(ImportedPlayer("Max Müller", 9, ""), ImportedPlayer("Tim Müller", 10, "")),
+            Importer.parsePlayers(rows)
+        )
+    }
+
+    @Test
+    fun namesContainingAbbreviationsAreNoHeader() {
+        val rows = Importer.parseCsv("Heinrich Weber;9\nMax Müller;10\n")
+        assertEquals(
+            listOf(ImportedPlayer("Heinrich Weber", 9, ""), ImportedPlayer("Max Müller", 10, "")),
+            Importer.parsePlayers(rows)
+        )
+    }
+
+    @Test
     fun emptyInput() {
         assertTrue(Importer.parseCsv("").isEmpty())
         assertTrue(Importer.parsePlayers(emptyList()).isEmpty())

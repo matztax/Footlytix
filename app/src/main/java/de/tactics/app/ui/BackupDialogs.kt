@@ -65,12 +65,9 @@ fun RestoreFlow(
         scope.launch {
             try {
                 val text = withContext(Dispatchers.IO) { request.read() }
-                val safety = vm.restoreBackup(text, pw)
+                vm.restoreBackup(text, pw)
                 onRestored()
-                finish(
-                    if (safety != null) "Backup wiederhergestellt. Der vorherige Stand liegt als Sicherheitskopie unter „Sicherheit & Backup“."
-                    else "Backup wiederhergestellt."
-                )
+                finish("Backup wiederhergestellt. Der vorherige Stand liegt als Sicherheitskopie unter „Sicherheit & Backup“.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: BackupCrypto.PasswordRequiredException) {

@@ -8,6 +8,7 @@ import de.tactics.app.data.BackupBundle
 import de.tactics.app.data.Club
 import de.tactics.app.data.Season
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
@@ -20,6 +21,10 @@ class BackupRepository(context: Context, private val db: AppDatabase) {
     private val prefs get() = AppPrefs(app)
 
     class InvalidBackupException(message: String) : Exception(message)
+    class SafetyCopyException(cause: Throwable) : Exception(
+        "Der aktuelle Stand konnte nicht gesichert werden. Es wurde nichts geändert. Bitte Speicherplatz prüfen und erneut versuchen.",
+        cause
+    )
 
     /** Vollständiger Stand als JSON (unverschlüsselt). Läuft in einer Transaktion, damit der Stand in sich stimmig ist. */
     suspend fun exportJson(): String {
@@ -87,14 +92,19 @@ class BackupRepository(context: Context, private val db: AppDatabase) {
     /**
      * Ersetzt alle Daten durch das Backup. Vorher wird der aktuelle Stand als Sicherheitskopie abgelegt,
      * damit sich eine versehentliche Wiederherstellung rückgängig machen lässt.
-     * @return die Sicherheitskopie (oder null, wenn sie nicht geschrieben werden konnte)
+     * @return die Sicherheitskopie
+     * @throws SafetyCopyException wenn sie nicht geschrieben werden konnte; die Daten bleiben dann unverändert
      */
-    suspend fun restore(text: String, password: String? = null): File? {
+    suspend fun restore(text: String, password: String? = null): File {
         val bundle = parse(text, password)
-        val safety = runCatching {
+        val safety = try {
             val current = exportJson()
             withContext(Dispatchers.IO) { AutoBackup.writeSafetyCopy(app, current) }
-        }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw SafetyCopyException(e)
+        }
         replaceAll(bundle)
         return safety
     }

@@ -66,6 +66,18 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: gradle testDebugUnitTest --no-daemon
 
+      # Der Build schreibt das Schema neu. Weicht es vom Repo ab, wurde eine Tabelle geändert,
+      # ohne das Schema (Artifact "Datenbankschema") zu übernehmen.
+      - name: Datenbankschema im Repo ist aktuell
+        if: env.PROJECT_DIR == '.'
+        run: |
+          if [ -n "$(git status --porcelain -- app/schemas)" ]; then
+            git status --porcelain -- app/schemas
+            git diff -- app/schemas
+            echo "::error::app/schemas ist nicht aktuell. Artifact 'Datenbankschema' ins Repo übernehmen und Migration prüfen."
+            exit 1
+          fi
+
       - name: Testbericht hochladen
         if: always()
         uses: actions/upload-artifact@v4

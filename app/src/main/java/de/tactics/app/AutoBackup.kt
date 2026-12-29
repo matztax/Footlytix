@@ -77,27 +77,109 @@ object AutoBackup {
     private fun writeAtomically(file: File, text: String) {
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeText(text)
-        if (file.exists()) file.delete()
+        // renameTo ersetzt eine vorhandene Datei in einem Schritt; sie vorher zu löschen, wäre riskanter
         if (!tmp.renameTo(file)) {
             file.writeText(text)
             tmp.delete()
         }
     }
 
+    // ------------------------------------------------------------ Backup-Ordner
+    @Synchronized
     private fun copyToFolder(ctx: Context, name: String, json: String) {
         val prefs = AppPrefs(ctx)
         val folder = prefs.backupFolder ?: run { prefs.lastFolderError = null; return }
         val result = runCatching {
             val password = prefs.backupPassword
             val content = if (password != null) BackupCrypto.encrypt(json, password) else json
-            val tree = DocumentFile.fromTreeUri(ctx, Uri.parse(folder))
-                ?: error("Ordner nicht mehr erreichbar")
-            if (!tree.canWrite()) error("Keine Schreibrechte im Ordner")
-            tree.findFile(name)?.delete()
-            val target = tree.createFile("application/json", name) ?: error("Datei konnte nicht angelegt werden")
-            val stream = ctx.contentResolver.openOutputStream(target.uri) ?: error("Datei konnte nicht geöffnet werden")
-            stream.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+            val tree = openFolder(ctx, folder)
+            writeToFolder(ctx, tree, filesByName(tree), name, content)
         }
         prefs.lastFolderError = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
     }
+
+    /** Anzahl der täglichen Sicherungen im Backup-Ordner, die noch unverschlüsselt sind. */
+    fun countPlainFolderCopies(ctx: Context): Int {
+        val folder = AppPrefs(ctx).backupFolder ?: return 0
+        return runCatching {
+            filesByName(openFolder(ctx, folder)).count { (name, f) -> isDailyCopy(name) && isPlain(ctx, f) }
+        }.getOrDefault(0)
+    }
+
+    /**
+     * Verschlüsselt ältere, noch lesbare Sicherungen im Backup-Ordner nachträglich mit dem Backup-Passwort.
+     * Jede Datei wird erst gelöscht, wenn ihre verschlüsselte Fassung vollständig geschrieben ist.
+     * @return Anzahl der Dateien, bei denen das nicht geklappt hat
+     */
+    @Synchronized
+    fun encryptFolderCopies(ctx: Context): Int {
+        val prefs = AppPrefs(ctx)
+        val folder = prefs.backupFolder ?: return 0
+        val password = prefs.backupPassword ?: return 0
+        val tree = openFolder(ctx, folder)
+        val files = filesByName(tree)
+        var failed = 0
+        files.filter { (name, f) -> isDailyCopy(name) && isPlain(ctx, f) }.forEach { (name, f) ->
+            runCatching {
+                val stream = ctx.contentResolver.openInputStream(f.uri) ?: error("Datei konnte nicht geöffnet werden")
+                val text = stream.bufferedReader().use { it.readText() }
+                writeToFolder(ctx, tree, files, name, BackupCrypto.encrypt(text, password))
+            }.onFailure { failed++ }
+        }
+        return failed
+    }
+
+    private fun openFolder(ctx: Context, folder: String): DocumentFile {
+        val tree = DocumentFile.fromTreeUri(ctx, Uri.parse(folder)) ?: error("Ordner nicht mehr erreichbar")
+        if (!tree.canWrite()) error("Keine Schreibrechte im Ordner")
+        return tree
+    }
+
+    private fun filesByName(tree: DocumentFile): Map<String, DocumentFile> =
+        tree.listFiles().mapNotNull { f -> f.name?.let { it to f } }.toMap()
+
+    /** Tägliche Sicherung, auch wenn das Umbenennen aus dem Zwischennamen einmal nicht geklappt hat. */
+    internal fun isDailyCopy(name: String): Boolean = DAILY_COPY.matches(name)
+
+    private fun isPlain(ctx: Context, f: DocumentFile): Boolean = runCatching {
+        val head = ctx.contentResolver.openInputStream(f.uri)?.bufferedReader()?.use { r ->
+            buildString { while (length < 128) { val c = r.read(); if (c < 0) break; append(c.toChar()) } }
+        }
+        !head.isNullOrBlank() && !BackupCrypto.isEncrypted(head)
+    }.getOrDefault(false)
+
+    /**
+     * Schreibt eine Datei in den Backup-Ordner. Gibt es [name] schon, entsteht die neue Fassung zuerst unter
+     * einem Zwischennamen; die alte wird erst gelöscht, wenn die neue vollständig geschrieben ist.
+     * Kann der Anbieter des Ordners nicht umbenennen, bleibt die Sicherung unter dem Zwischennamen nutzbar.
+     */
+    private fun writeToFolder(
+        ctx: Context,
+        tree: DocumentFile,
+        files: Map<String, DocumentFile>,
+        name: String,
+        content: String
+    ) {
+        val old = files[name]
+        val leftover = files[TEMP_PREFIX + name]
+        if (old != null) leftover?.delete()
+        val target = tree.createFile("application/json", if (old == null) name else TEMP_PREFIX + name)
+            ?: error("Datei konnte nicht angelegt werden")
+        try {
+            val stream = ctx.contentResolver.openOutputStream(target.uri) ?: error("Datei konnte nicht geöffnet werden")
+            stream.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        }
+        if (old == null) {
+            leftover?.delete()
+        } else {
+            if (!old.delete()) error("Alte Sicherung konnte nicht ersetzt werden")
+            target.renameTo(name)
+        }
+    }
+
+    private const val TEMP_PREFIX = "neu-"
+    private val DAILY_COPY = Regex("($TEMP_PREFIX)?$DAILY_PREFIX\\d{4}-\\d{2}-\\d{2}\\.json")
 }
