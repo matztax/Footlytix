@@ -71,6 +71,51 @@ class MatchLogicTest {
     }
 
     @Test
+    fun returningPlayerGetsAllPeriodsCounted() {
+        // 1 spielt 0–20 und 40–60, 2 spielt 20–40
+        val events = listOf(ev(1, 20, "sub", 1, 2), ev(2, 40, "sub", 2, 1))
+        val byPlayer = computeMatchOutcome(match, events, listOf(starter(1)), endMinute = 60).rows.associateBy { it.playerId }
+        assertEquals(40, byPlayer.getValue(1L).minutes)
+        assertEquals(20, byPlayer.getValue(2L).minutes)
+        assertTrue(byPlayer.getValue(1L).started)
+        assertFalse(byPlayer.getValue(2L).started)
+    }
+
+    @Test
+    fun sentOffPlayerDoesNotReturn() {
+        val events = listOf(ev(1, 30, "red", 1), ev(2, 50, "sub", 2, 1))
+        val rows = listOf(starter(1), starter(2))
+        val byPlayer = computeMatchOutcome(match, events, rows, endMinute = 90).rows.associateBy { it.playerId }
+        assertEquals(30, byPlayer.getValue(1L).minutes)
+        assertEquals(50, byPlayer.getValue(2L).minutes)
+    }
+
+    @Test
+    fun opponentsOwnGoalCountsOnlyForResult() {
+        val out = computeMatchOutcome(match, listOf(ev(1, 15, "goal", 0)), listOf(starter(1)), endMinute = 90)
+        assertEquals(1, out.match.goalsFor)
+        assertEquals(1L, out.rows.single().playerId)
+        assertEquals(0, out.rows.single().goals)
+    }
+
+    @Test
+    fun fieldStateKnowsWhoMayReturn() {
+        val rows = listOf(starter(1), starter(2), starter(3))
+        val events = listOf(ev(1, 10, "sub", 1, 4), ev(2, 20, "sub", 2, 5), ev(3, 30, "sub", 4, 1), ev(4, 40, "red", 3))
+        val field = computeFieldState(events, rows)
+        assertEquals(setOf(1L, 5L), field.onField)
+        assertEquals(setOf(2L, 4L), field.cameOff)
+        assertEquals(setOf(3L), field.sentOff)
+    }
+
+    @Test
+    fun endMinuteIgnoresStoppageTimeButKeepsExtraTime() {
+        assertEquals(60, suggestedEndMinute(clockMinutes = 64, matchLength = 60))
+        assertEquals(90, suggestedEndMinute(clockMinutes = 30, matchLength = 90))
+        assertEquals(120, suggestedEndMinute(clockMinutes = 120, matchLength = 90))
+    }
+
+    @Test
     fun playerStatsCountOnlyPlayedMatchesOfSeason() {
         val m1 = match.copy(id = 1, seasonId = 1, played = true)
         val m2 = match.copy(id = 2, seasonId = 2, played = true)

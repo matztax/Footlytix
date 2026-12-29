@@ -2,6 +2,7 @@ package de.tactics.app
 
 import android.app.Application
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -30,6 +31,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val tactics = TacticsRepository(db)
     private val video = VideoRepository(db)
     private val backup = BackupRepository(app, db)
+    private val liveStore = LiveClockStore(app)
 
     private fun io(block: suspend () -> Unit) { viewModelScope.launch { block() } }
 
@@ -89,7 +91,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * wenn ein (anderes) Passwort nötig ist, [BackupRepository.InvalidBackupException] bei ungültigen Dateien
      * und [BackupRepository.SafetyCopyException], wenn die Sicherheitskopie scheitert (Daten bleiben unverändert).
      */
-    suspend fun restoreBackup(text: String, password: String? = null): java.io.File = backup.restore(text, password)
+    suspend fun restoreBackup(text: String, password: String? = null): java.io.File {
+        val safety = backup.restore(text, password)
+        liveStore.clearAll()
+        closeLive()
+        return safety
+    }
 
     // Kader
     fun savePlayer(p: Player) = io { squad.savePlayer(p) }
@@ -159,7 +166,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun saveMatch(m: Match, rows: List<MatchPlayer>? = null, onSaved: (Long) -> Unit = {}) =
         io { onSaved(matchRepo.saveMatch(m, rows)) }
 
-    fun deleteMatch(m: Match) = io { matchRepo.deleteMatch(m) }
+    fun deleteMatch(m: Match) = io {
+        matchRepo.deleteMatch(m)
+        liveStore.clearMatch(m.id)
+        if (liveMatchId == m.id) closeLive()
+    }
 
     // Verfügbarkeit
     fun saveAvailability(a: Availability) = io { squad.saveAvailability(a) }
@@ -183,34 +194,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------ Live-Modus (Spieltag)
     var liveMatchId by mutableLongStateOf(0L)
         private set
-    var liveRunning by mutableStateOf(false)
+    /** Spieldauer des geöffneten Spiels in Minuten (ohne Nachspielzeit). */
+    var liveLength by mutableIntStateOf(90)
         private set
-    private var liveBaseMs = 0L
-    private var liveStartedAt = 0L
+    private var liveClock by mutableStateOf(LiveClock())
+    val liveRunning: Boolean get() = liveClock.running
 
-    fun liveElapsedMs(): Long = liveBaseMs + (if (liveRunning) System.currentTimeMillis() - liveStartedAt else 0L)
+    fun liveElapsedMs(): Long = liveClock.elapsed(System.currentTimeMillis())
 
+    /** Öffnet die Uhr eines Spiels mit dem gespeicherten Stand; andere Spiele behalten ihren. */
     fun liveEnter(matchId: Long) {
-        if (liveMatchId != matchId) {
-            liveMatchId = matchId
-            liveRunning = false
-            liveBaseMs = 0L
-        }
+        if (liveMatchId == matchId) return
+        liveMatchId = matchId
+        liveLength = liveStore.length(matchId)
+        liveClock = liveStore.clock(matchId).recovered(System.currentTimeMillis(), liveLength)
     }
 
-    fun liveToggle() {
-        if (liveRunning) {
-            liveBaseMs = liveElapsedMs()
-            liveRunning = false
-        } else {
-            liveStartedAt = System.currentTimeMillis()
-            liveRunning = true
-        }
+    private fun updateClock(clock: LiveClock) {
+        liveClock = clock
+        liveStore.saveClock(liveMatchId, clock)
     }
+
+    fun liveToggle() = updateClock(liveClock.toggled(System.currentTimeMillis()))
 
     fun liveAdjustMinutes(delta: Int) {
-        liveBaseMs = (liveElapsedMs() + delta * 60_000L).coerceAtLeast(0L)
-        if (liveRunning) liveStartedAt = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        updateClock(liveClock.withElapsed(liveClock.elapsed(now) + delta * 60_000L, now))
+    }
+
+    fun liveSetMinutes(minutes: Int) =
+        updateClock(liveClock.withElapsed(minutes * 60_000L, System.currentTimeMillis()))
+
+    fun matchLength(matchId: Long): Int = liveStore.length(matchId)
+
+    fun changeMatchLength(minutes: Int) {
+        liveLength = minutes
+        liveStore.saveLength(liveMatchId, minutes)
+    }
+
+    private fun closeLive() {
+        liveMatchId = 0L
+        liveClock = LiveClock()
     }
 
     fun addMatchEvent(e: MatchEvent) = io { matchRepo.addMatchEvent(e) }
@@ -222,7 +246,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Rechnet Ergebnis, Minuten, Tore, Vorlagen, Karten und Verletzungen aus den Ereignissen aus. */
     fun finishMatch(match: Match, endMinute: Int, onDone: () -> Unit) = io {
         matchRepo.finishMatch(match, endMinute)
-        liveRunning = false
+        liveStore.clearClock(match.id)
+        if (liveMatchId == match.id) closeLive()
         onDone()
     }
 

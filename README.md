@@ -76,6 +76,12 @@ Die Datenschutzerklärung liegt unter [`docs/datenschutz.html`](docs/datenschutz
 
 ## Änderungen
 
+### 1.8
+- Spieltag-Modus: Ausgewechselte Spieler können wieder eingewechselt werden (nicht nach Rot), ihre Einsatzzeiten werden addiert
+- Spieldauer einstellbar (z. B. 2 × 30 Minuten in der Jugend), Halbzeit und Einsatzminuten richten sich danach
+- Eigentore des Gegners zählen für das Ergebnis, ohne einem eigenen Spieler zugeordnet zu werden
+- Die Spieluhr läuft richtig weiter, auch wenn Android die App zwischendurch beendet
+
 ### 1.7
 - Kein stilles Löschen aller Daten mehr bei Datenbank-Updates
 - Backup importieren fragt immer nach und legt vorher eine Sicherheitskopie an. Leere, fremde oder zu neue Dateien werden abgelehnt.

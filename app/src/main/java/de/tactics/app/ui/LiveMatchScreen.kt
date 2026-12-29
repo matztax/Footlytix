@@ -61,17 +61,9 @@ fun LiveMatchScreen(vm: MainViewModel, matchId: Long, onBack: () -> Unit) {
     val squad = (if (match.ownClubId > 0) players.filter { it.clubId == match.ownClubId } else ownPlayers).sortedBy { it.number }
     val rowsNow = allRows.filter { it.matchId == match.id }
     val evs = events.filter { it.matchId == match.id }
-    val onField = mutableSetOf<Long>()
-    rowsNow.filter { it.started }.forEach { onField.add(it.playerId) }
-    evs.sortedBy { it.minute }.forEach { e ->
-        if (e.type == "sub") {
-            onField.remove(e.playerId)
-            if (e.otherPlayerId > 0) onField.add(e.otherPlayerId)
-        } else if (e.type == "red") {
-            onField.remove(e.playerId)
-        }
-    }
-    val wasOff = evs.filter { it.type == "sub" || it.type == "red" }.map { it.playerId }.toSet()
+    val field = computeFieldState(evs, rowsNow)
+    val length = vm.liveLength
+    val half = length / 2
     val goalsFor = evs.count { it.type == "goal" }
     val goalsAgainst = evs.count { it.type == "conceded" }
     val oppName = clubs.firstOrNull { it.id == match.opponentClubId }?.name ?: match.opponentName.ifBlank { "Gegner" }
@@ -82,12 +74,14 @@ fun LiveMatchScreen(vm: MainViewModel, matchId: Long, onBack: () -> Unit) {
     var firstPick by remember { mutableLongStateOf(0L) }
     var step by remember { mutableIntStateOf(0) }
     var finishing by remember { mutableStateOf(false) }
+    var editingLength by remember { mutableStateOf(false) }
 
     fun label(id: Long): String =
         players.firstOrNull { it.id == id }?.let { "${it.number} ${it.name}" } ?: "?"
 
     fun describe(e: MatchEvent): String = when (e.type) {
-        "goal" -> "Tor: " + label(e.playerId) + (if (e.otherPlayerId > 0) " (Vorlage " + label(e.otherPlayerId) + ")" else "")
+        "goal" -> if (e.playerId <= 0) "Tor: Eigentor des Gegners"
+        else "Tor: " + label(e.playerId) + (if (e.otherPlayerId > 0) " (Vorlage " + label(e.otherPlayerId) + ")" else "")
         "conceded" -> "Gegentor"
         "yellow" -> "Gelbe Karte: " + label(e.playerId)
         "red" -> "Rote Karte: " + label(e.playerId)
@@ -114,7 +108,7 @@ fun LiveMatchScreen(vm: MainViewModel, matchId: Long, onBack: () -> Unit) {
         step = 0
     }
 
-    val fieldPlayers = squad.filter { it.id in onField }.ifEmpty { squad }
+    val fieldPlayers = squad.filter { it.id in field.onField }.ifEmpty { squad.filter { it.id !in field.sentOff } }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
@@ -135,8 +129,9 @@ fun LiveMatchScreen(vm: MainViewModel, matchId: Long, onBack: () -> Unit) {
                     OutlinedButton(onClick = { vm.liveAdjustMinutes(-1) }) { Text("−1") }
                     Button(onClick = { vm.liveToggle() }) { Text(if (running) "Pause" else if (ms == 0L) "Anpfiff" else "Weiter") }
                     OutlinedButton(onClick = { vm.liveAdjustMinutes(1) }) { Text("+1") }
-                    OutlinedButton(onClick = { vm.liveAdjustMinutes(45 - (ms / 60_000L).toInt()) }) { Text("→ 45'") }
+                    OutlinedButton(onClick = { vm.liveSetMinutes(half) }) { Text("→ $half'") }
                 }
+                TextButton(onClick = { editingLength = true }) { Text("Spieldauer: $length Minuten") }
             }
         }
 
@@ -179,7 +174,11 @@ fun LiveMatchScreen(vm: MainViewModel, matchId: Long, onBack: () -> Unit) {
         val candidates: List<Player>
         var noneLabel: String? = null
         when {
-            type == "goal" && step == 1 -> { title = "Torschütze"; candidates = fieldPlayers }
+            type == "goal" && step == 1 -> {
+                title = "Torschütze"
+                candidates = fieldPlayers
+                noneLabel = "Eigentor des Gegners"
+            }
             type == "goal" -> {
                 title = "Vorlage"
                 candidates = fieldPlayers.filter { it.id != firstPick }
@@ -188,7 +187,9 @@ fun LiveMatchScreen(vm: MainViewModel, matchId: Long, onBack: () -> Unit) {
             type == "sub" && step == 1 -> { title = "Wer geht raus?"; candidates = fieldPlayers }
             type == "sub" -> {
                 title = "Wer kommt rein?"
-                candidates = squad.filter { it.id !in onField && it.id !in wasOff }
+                // Rückwechsel sind möglich, nur nach Rot nicht; frische Spieler stehen oben
+                candidates = squad.filter { it.id !in field.onField && it.id !in field.sentOff }
+                    .sortedBy { it.id in field.cameOff }
             }
             type == "yellow" -> { title = "Gelbe Karte für"; candidates = fieldPlayers }
             type == "red" -> { title = "Rote Karte für"; candidates = fieldPlayers }
@@ -198,9 +199,12 @@ fun LiveMatchScreen(vm: MainViewModel, matchId: Long, onBack: () -> Unit) {
             title = "$title (${pendingMinute}.)",
             candidates = candidates,
             noneLabel = noneLabel,
+            hint = { p -> if (type == "sub" && step == 2 && p.id in field.cameOff) "war schon auf dem Feld" else null },
             onDismiss = { pendingType = null; step = 0 },
             onPick = { id ->
-                if ((type == "goal" || type == "sub") && step == 1) {
+                if (type == "goal" && step == 1 && id == 0L) {
+                    record(0L, 0L) // Eigentor des Gegners: kein Torschütze, keine Vorlage
+                } else if ((type == "goal" || type == "sub") && step == 1) {
                     firstPick = id
                     step = 2
                 } else if (type == "goal" || type == "sub") {
@@ -212,8 +216,16 @@ fun LiveMatchScreen(vm: MainViewModel, matchId: Long, onBack: () -> Unit) {
         )
     }
 
+    if (editingLength) {
+        MatchLengthDialog(
+            current = length,
+            onDismiss = { editingLength = false },
+            onSave = { vm.changeMatchLength(it); editingLength = false }
+        )
+    }
+
     if (finishing) {
-        var endText by remember { mutableStateOf(maxOf(90, minute - 1).toString()) }
+        var endText by remember { mutableStateOf(suggestedEndMinute(minute - 1, length).toString()) }
         AlertDialog(
             onDismissRequest = { finishing = false },
             title = { Text("Spiel beenden?") },
@@ -230,7 +242,7 @@ fun LiveMatchScreen(vm: MainViewModel, matchId: Long, onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     finishing = false
-                    vm.finishMatch(match, endText.toIntOrNull() ?: 90) { onBack() }
+                    vm.finishMatch(match, endText.toIntOrNull() ?: length) { onBack() }
                 }) { Text("Beenden") }
             },
             dismissButton = { TextButton(onClick = { finishing = false }) { Text("Abbrechen") } }
@@ -238,11 +250,48 @@ fun LiveMatchScreen(vm: MainViewModel, matchId: Long, onBack: () -> Unit) {
     }
 }
 
+/** Reguläre Spieldauer wählen; sie gilt auch als Vorgabe für die nächsten Spiele. */
+@Composable
+private fun MatchLengthDialog(current: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+    var text by remember { mutableStateOf(current.toString()) }
+    val minutes = text.toIntOrNull()?.takeIf { it in 10..150 }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Spieldauer") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Gesamte Spielzeit ohne Nachspielzeit. Sie wird für die nächsten Spiele übernommen.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                listOf(listOf(40, 50, 60), listOf(70, 80, 90)).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { m ->
+                            FilterChip(selected = minutes == m, onClick = { text = m.toString() }, label = { Text("2 × ${m / 2}") })
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    text, { text = it.filter(Char::isDigit).take(3) },
+                    label = { Text("Minuten insgesamt") }, singleLine = true,
+                    isError = minutes == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = minutes != null, onClick = { minutes?.let(onSave) }) { Text("Speichern") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } }
+    )
+}
+
 @Composable
 private fun PlayerPickDialog(
     title: String,
     candidates: List<Player>,
     noneLabel: String?,
+    hint: (Player) -> String?,
     onDismiss: () -> Unit,
     onPick: (Long) -> Unit
 ) {
@@ -261,7 +310,7 @@ private fun PlayerPickDialog(
                 if (candidates.isEmpty()) Text("Keine Spieler verfügbar.")
                 candidates.forEach { p ->
                     Text(
-                        "${p.number}  ${p.name}",
+                        "${p.number}  ${p.name}" + (hint(p)?.let { " · $it" } ?: ""),
                         modifier = Modifier.fillMaxWidth().clickable { onPick(p.id) }.padding(vertical = 14.dp)
                     )
                 }
